@@ -21,8 +21,6 @@ You don't need a GitHub account.
 
 ## Install
 
-<!-- TODO (NESS-42): replace with the final command once install.ps1 is published. -->
-
 Open **Windows PowerShell** (not as administrator) and run:
 
 ```powershell
