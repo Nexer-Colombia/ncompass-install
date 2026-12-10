@@ -19,11 +19,12 @@
     & ([scriptblock]::Create((irm https://raw.githubusercontent.com/Nexer-Colombia/ncompass-install/main/install.ps1))) -Channel early
 #>
 param(
-    # Empty means stable without changing the saved channel (PowerShell does not validate defaults).
-    [ValidateSet('stable', 'early')]
+    # stable, early, or empty: stable without changing the saved channel. Checked in the
+    # body, not with ValidateSet: `irm | iex` runs param() as plain assignments, and a
+    # ValidateSet attribute there rejects the empty default before the script starts.
     [string]$Channel = '',
     [string]$Repo = 'Nexer-Colombia/ncompass-install',
-    # ponytail: test-only overrides (install_windows_test.go); keep the defaults.
+    # Test-only overrides (install_windows_test.go); keep the defaults.
     [string]$DownloadBase = 'https://github.com',
     [string]$ApiBase = 'https://api.github.com',
     [string]$EnvKey = 'HKCU:\Environment'
@@ -34,6 +35,11 @@ param(
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue' # Invoke-WebRequest is very slow with a progress bar in PowerShell 5.1
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+
+    if ($Channel -and $Channel -notin 'stable', 'early') {
+        throw "-Channel must be stable or early, not '$Channel'. Nothing was downloaded or installed."
+    }
+    $Channel = "$Channel".ToLowerInvariant() # ncompass install accepts only lower case
 
     $dir = Join-Path $env:LOCALAPPDATA 'Programs\ncompass'
     $tmp = Join-Path $env:TEMP ('ncompass-install-' + [guid]::NewGuid().ToString('N'))
