@@ -40,7 +40,7 @@ Compass updates itself after that. You don't need to run the installer again.
 | Channel | GitHub release type | Who it's for |
 |---|---|---|
 | **stable** | normal release, marked *Latest* | everyone (the default) |
-| **early** | pre-release | volunteers who try new versions first |
+| **early** | newest release, whether it is still a pre-release or already promoted | volunteers who try new versions first |
 
 Every version is released to **early** first. After a maintainer approves it, the **same file** is promoted to **stable**, so stable is always exactly what early tested.
 
