@@ -51,12 +51,22 @@ param(
             $shaUrl = "$exeUrl.sha256"
         } else {
             $releases = Invoke-RestMethod -UseBasicParsing -Uri "$ApiBase/repos/$Repo/releases?per_page=20" -Headers @{ 'User-Agent' = 'ncompass-install'; 'Accept' = 'application/vnd.github+json' }
-            $early = $null
-            foreach ($r in @($releases)) { if ($r.prerelease -and -not $r.draft) { $early = $r; break } }
-            if (-not $early) { throw "No early release found in $Repo." }
-            $exeUrl = ($early.assets | Where-Object { $_.name -eq 'ncompass.exe' }).browser_download_url
-            $shaUrl = ($early.assets | Where-Object { $_.name -eq 'ncompass.exe.sha256' }).browser_download_url
-            if (-not $exeUrl -or -not $shaUrl) { throw "Early release $($early.tag_name) is missing ncompass.exe or ncompass.exe.sha256." }
+            # The same rule as self-update (latestEarly in internal/nexer/selfupdate/release.go): the
+            # highest vX.Y.Z that is not a draft and has both files. A promotion turns the newest
+            # pre-release into a normal release, so both kinds count.
+            $newest = $null
+            foreach ($r in @($releases)) {
+                if ($r.draft -or $r.tag_name -cnotmatch '^v\d+\.\d+\.\d+$') { continue }
+                $version = $r.tag_name.Substring(1) -as [version]
+                if (-not $version -or ($newest -and $version -le $newest)) { continue }
+                $exeAsset = $r.assets | Where-Object { $_.name -eq 'ncompass.exe' }
+                $shaAsset = $r.assets | Where-Object { $_.name -eq 'ncompass.exe.sha256' }
+                if (-not $exeAsset -or -not $shaAsset) { continue }
+                $newest = $version
+                $exeUrl = $exeAsset.browser_download_url
+                $shaUrl = $shaAsset.browser_download_url
+            }
+            if (-not $newest) { throw "No published release with ncompass.exe and ncompass.exe.sha256 was found in $Repo. Nothing was downloaded or installed." }
         }
         $exe = Join-Path $tmp 'ncompass.exe'
         $sha = Join-Path $tmp 'ncompass.exe.sha256'
