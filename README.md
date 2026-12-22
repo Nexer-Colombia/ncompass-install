@@ -35,6 +35,16 @@ ncompass about
 
 Compass updates itself after that. You don't need to run the installer again.
 
+### Install without a console
+
+The installer asks for your role the first time. From a script or a remote session nobody can answer, so give the role up front: `developer`, `qa` or `po`.
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Nexer-Colombia/ncompass-install/main/install.ps1))) -Role developer
+```
+
+Any other role stops the installer before it downloads anything.
+
 ## Channels
 
 | Channel | GitHub release type | Who it's for |
