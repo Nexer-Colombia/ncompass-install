@@ -4,25 +4,35 @@
 
 .DESCRIPTION
     Downloads ncompass.exe and its SHA-256 from the public release repository,
-    stops unless the checksum matches, places the program in
+    saying the size of each file before it downloads it and when it is done
+    (with a progress bar in a console), stops unless the checksum matches, places the program in
     %LOCALAPPDATA%\Programs\ncompass with a gentle-ai.exe copy, puts that folder
     first in the user PATH and runs `ncompass install --agent claude-code`.
     Needs no administrator rights, GitHub account or git credentials.
     Running it again replaces the program and keeps one PATH entry.
     Without -Channel it downloads stable and ncompass keeps the saved channel;
     -Channel stable or -Channel early also moves the person to that channel.
+    Without -Role ncompass keeps the saved role, or asks for it in a console;
+    -Role developer, qa or po sets it, so an install with no console finishes
+    without asking.
 
 .EXAMPLE
     irm https://raw.githubusercontent.com/Nexer-Colombia/ncompass-install/main/install.ps1 | iex
 
 .EXAMPLE
     & ([scriptblock]::Create((irm https://raw.githubusercontent.com/Nexer-Colombia/ncompass-install/main/install.ps1))) -Channel early
+
+.EXAMPLE
+    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/Nexer-Colombia/ncompass-install/main/install.ps1))) -Role developer
 #>
 param(
     # stable, early, or empty: stable without changing the saved channel. Checked in the
     # body, not with ValidateSet: `irm | iex` runs param() as plain assignments, and a
     # ValidateSet attribute there rejects the empty default before the script starts.
     [string]$Channel = '',
+    # developer, qa, po, or empty: ncompass keeps the saved role or asks for it.
+    # Checked in the body, not with ValidateSet, for the same reason as -Channel.
+    [string]$Role = '',
     [string]$Repo = 'Nexer-Colombia/ncompass-install',
     # Test-only overrides (install_windows_test.go); keep the defaults.
     [string]$DownloadBase = 'https://github.com',
@@ -33,13 +43,71 @@ param(
 # Runs in a child scope so `irm | iex` leaves the caller's session settings alone.
 & {
     $ErrorActionPreference = 'Stop'
-    $ProgressPreference = 'SilentlyContinue' # Invoke-WebRequest is very slow with a progress bar in PowerShell 5.1
+    $showBar = $ProgressPreference -ne 'SilentlyContinue' -and -not [Console]::IsOutputRedirected # a console that shows progress
+    $ProgressPreference = 'SilentlyContinue' # Invoke-RestMethod is very slow with a progress bar in PowerShell 5.1
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
     if ($Channel -and $Channel -notin 'stable', 'early') {
         throw "-Channel must be stable or early, not '$Channel'. Nothing was downloaded or installed."
     }
     $Channel = "$Channel".ToLowerInvariant() # ncompass install accepts only lower case
+    # The roles of state.Roles in ncompass; TestRoleReachesNcompass fails when ncompass has one this list lacks.
+    if ($Role -and $Role -notin 'developer', 'qa', 'po') {
+        throw "-Role must be developer, qa or po, not '$Role'. Nothing was downloaded or installed."
+    }
+    $Role = "$Role".ToLowerInvariant()
+
+    function Format-Size([long]$Bytes) {
+        $inv = [Globalization.CultureInfo]::InvariantCulture
+        if ($Bytes -ge 1MB) { ($Bytes / 1MB).ToString('0.0', $inv) + ' MB' } else { ($Bytes / 1KB).ToString('0.0', $inv) + ' KB' }
+    }
+
+    # Downloads with the script's own loop, so it can say the size before and when it is done:
+    # a slow download must not look hung. In a console it also shows a progress bar, updated
+    # at most four times a second, which Invoke-WebRequest cannot do without slowing down.
+    function Save-Download([string]$Uri, [string]$Path) {
+        $name = Split-Path -Leaf $Path
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $bar = $false
+        try {
+            $request = [Net.WebRequest]::Create($Uri)
+            $request.UserAgent = 'ncompass-install'
+            $response = $request.GetResponse() # follows the latest-release redirect
+            try {
+                $total = $response.ContentLength # -1 when the server does not send the size
+                Write-Host "  ${name}: $(if ($total -ge 0) { Format-Size $total } else { 'size unknown' })"
+                $bar = $showBar -and $total -gt 0
+                if ($bar) { $ProgressPreference = 'Continue' }
+                $in = $response.GetResponseStream()
+                $out = [IO.File]::Create($Path)
+                try {
+                    $buffer = New-Object byte[] 81920
+                    $done = 0L
+                    $shown = 0L
+                    while (($n = $in.Read($buffer, 0, $buffer.Length)) -gt 0) {
+                        $out.Write($buffer, 0, $n)
+                        $done += $n
+                        if ($bar -and $clock.ElapsedMilliseconds -ge $shown + 250) {
+                            $shown = $clock.ElapsedMilliseconds
+                            Write-Progress -Activity "Downloading $name" -Status "$(Format-Size $done) of $(Format-Size $total)" -PercentComplete ([Math]::Min(100, [int](100 * $done / $total)))
+                        }
+                    }
+                } finally {
+                    $out.Dispose()
+                    $in.Dispose()
+                }
+            } finally {
+                $response.Close()
+            }
+            # A closed connection ends the stream without an error in .NET Framework.
+            if ($total -ge 0 -and $done -ne $total) { throw "the connection closed after $(Format-Size $done) of $(Format-Size $total)" }
+        } catch {
+            throw "Could not download ${name}: $($_.Exception.GetBaseException().Message.TrimEnd('.')). Nothing was installed."
+        } finally {
+            if ($bar) { Write-Progress -Activity "Downloading $name" -Completed }
+        }
+        Write-Host "  ${name}: done, $(Format-Size $done) in $([int]$clock.Elapsed.TotalSeconds) s"
+    }
 
     $dir = Join-Path $env:LOCALAPPDATA 'Programs\ncompass'
     $tmp = Join-Path $env:TEMP ('ncompass-install-' + [guid]::NewGuid().ToString('N'))
@@ -71,8 +139,8 @@ param(
         $exe = Join-Path $tmp 'ncompass.exe'
         $sha = Join-Path $tmp 'ncompass.exe.sha256'
         Write-Host ('Downloading ncompass ({0}) from {1}' -f $(if ($Channel) { $Channel } else { 'stable' }), $Repo)
-        Invoke-WebRequest -UseBasicParsing -Uri $exeUrl -OutFile $exe
-        Invoke-WebRequest -UseBasicParsing -Uri $shaUrl -OutFile $sha
+        Save-Download $exeUrl $exe
+        Save-Download $shaUrl $sha
 
         # Check. Nothing is installed unless the published checksum matches.
         $line = ([IO.File]::ReadAllText($sha)).Trim()
@@ -128,6 +196,7 @@ param(
     $ErrorActionPreference = 'Continue'
     $installArgs = @('install', '--agent', 'claude-code')
     if ($Channel) { $installArgs += '--channel', $Channel }
+    if ($Role) { $installArgs += '--role', $Role }
     try {
         & (Join-Path $dir 'ncompass.exe') @installArgs
         $code = $LASTEXITCODE
